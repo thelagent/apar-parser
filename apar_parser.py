@@ -36,6 +36,12 @@ class APARParser:
             print(f"Error fetching {apar_number}: {e}")
             return None
 
+    LOGON_INDICATORS = [
+        'log in to view more of this document',
+        'log in to see the full document',
+        'sign in to view',
+    ]
+
     def parse_apar(self, apar_number: str, html: str) -> tuple[str, str | dict]:
         """Parse APAR HTML and return status and content"""
         soup = BeautifulSoup(html, 'html.parser')
@@ -45,6 +51,11 @@ class APARParser:
         
         if apar_number not in soup.title.text:
             return 'notfound', html
+        
+        # Detect login wall: IBM returns 200 but hides content behind a login prompt
+        for h2 in soup.find_all('h2'):
+            if any(indicator in h2.text.lower() for indicator in self.LOGON_INDICATORS):
+                return 'logon', html
         
         if self.output_format == 'json':
             content = self._extract_json(soup, apar_number)
@@ -251,7 +262,9 @@ class APARParser:
         if self.output_format == 'json':
             output_file = self.output_dir / f"{apar_number}{suffix}.json"
             try:
-                if isinstance(content, dict):
+                if status == 'logon':
+                    output_file.write_text('Requires IBM ID login to access.\n', encoding='utf-8')
+                elif isinstance(content, dict):
                     output_file.write_text(json.dumps(content, indent=2, ensure_ascii=False))
                 else:
                     output_file.write_text(content, encoding='utf-8', errors='ignore')
@@ -261,9 +274,12 @@ class APARParser:
         else:
             output_file = self.output_dir / f"{apar_number}{suffix}.txt"
             try:
-                if isinstance(content, str):
-                    content = content.rstrip('\n') + '\n\n\n'
-                output_file.write_text(content, encoding='utf-8', errors='ignore')
+                if status == 'logon':
+                    output_file.write_text('Requires IBM ID login to access.\n', encoding='utf-8')
+                else:
+                    if isinstance(content, str):
+                        content = content.rstrip('\n') + '\n\n\n'
+                    output_file.write_text(content, encoding='utf-8', errors='ignore')
                 print(f"{apar_number} {'processing..' if status == 'success' else status}")
             except IOError as e:
                 print(f"Error saving {apar_number}: {e}")
